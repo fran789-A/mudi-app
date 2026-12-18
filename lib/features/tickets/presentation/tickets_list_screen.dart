@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
-
 import '../../../core/pdf/mudi_pdf_generator.dart';
+import '../../../core/pdf/pdf_saver.dart';
 import '../../../core/storage/local_repository.dart';
 import '../../../core/theme/mudi_theme.dart';
 import '../domain/ticket.dart';
@@ -84,10 +83,13 @@ class _TicketsListScreenState extends State<TicketsListScreen> {
 
   Future<void> _previewPdf(Ticket ticket) async {
     final brand = widget.repo.loadBrandSettings();
-    await Printing.layoutPdf(
-      name: '${ticket.folio}.pdf',
-      onLayout: (_) => MudiPdfGenerator.build(ticket, brand),
-    );
+    final bytes = await MudiPdfGenerator.build(ticket, brand);
+    final savedPath = await PdfSaver.saveToDownloads(bytes, '${ticket.folio}.pdf');
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF guardado en: $savedPath')),
+      );
+    }
   }
 
   @override

@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
-
 import '../../../core/pdf/mudi_pdf_generator.dart';
+import '../../../core/pdf/pdf_saver.dart';
 import '../../../core/storage/local_repository.dart';
 import '../../../core/theme/mudi_theme.dart';
 import '../domain/mudi_catalog_presets.dart';
@@ -137,10 +136,13 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
     final ticket = _buildTicket();
     await widget.repo.upsertTicket(ticket);
     final brand = widget.repo.loadBrandSettings();
-    await Printing.layoutPdf(
-      name: '${ticket.folio}.pdf',
-      onLayout: (_) => MudiPdfGenerator.build(ticket, brand),
-    );
+    final bytes = await MudiPdfGenerator.build(ticket, brand);
+    final savedPath = await PdfSaver.saveToDownloads(bytes, '${ticket.folio}.pdf');
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF guardado en: $savedPath')),
+      );
+    }
   }
 
   @override
