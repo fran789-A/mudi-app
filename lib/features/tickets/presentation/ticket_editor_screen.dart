@@ -1,9 +1,13 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
 import '../../../core/pdf/mudi_pdf_generator.dart';
 import '../../../core/pdf/pdf_saver.dart';
 import '../../../core/storage/local_repository.dart';
+import '../../../core/theme/mudi_logo.dart';
 import '../../../core/theme/mudi_theme.dart';
+import '../../../core/widgets/apple_ui.dart';
 import '../domain/mudi_catalog_presets.dart';
 import '../domain/ticket.dart';
 
@@ -61,6 +65,9 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
       _notesCtrl = TextEditingController(text: t.notes);
       for (final item in t.items) {
         _items.add(_EditableItem.fromItem(item));
+      }
+      if (_items.isEmpty) {
+        _items.add(_EditableItem.empty(widget.repo.newId()));
       }
     } else {
       _id = widget.repo.newId();
@@ -137,12 +144,64 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
     await widget.repo.upsertTicket(ticket);
     final brand = widget.repo.loadBrandSettings();
     final bytes = await MudiPdfGenerator.build(ticket, brand);
-    final savedPath = await PdfSaver.saveToDownloads(bytes, '${ticket.folio}.pdf');
+    final savedPath =
+        await PdfSaver.saveToDownloads(bytes, '${ticket.folio}.pdf');
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('PDF guardado en: $savedPath')),
+      showAppleToast(
+        context,
+        'PDF guardado en: $savedPath',
+        icon: CupertinoIcons.arrow_down_doc_fill,
       );
     }
+  }
+
+  Future<void> _pickDate({required bool isIssue}) async {
+    final initial = isIssue ? _issueDate : _validUntil;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: Theme.of(context).colorScheme.copyWith(
+                  primary: MudiColors.teal,
+                ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        if (isIssue) {
+          _issueDate = picked;
+          if (_validUntil.isBefore(_issueDate)) {
+            _validUntil = _issueDate.add(const Duration(days: 15));
+          }
+        } else {
+          _validUntil = picked;
+        }
+      });
+    }
+  }
+
+  void _addPreset(MudiCatalogPreset preset) {
+    setState(() {
+      final newItem = _EditableItem.empty(widget.repo.newId());
+      newItem.descCtrl.text = preset.description;
+      newItem.priceCtrl.text = preset.unitPrice.toStringAsFixed(0);
+      if (_items.length == 1 &&
+          _items.first.descCtrl.text.trim().isEmpty &&
+          (_items.first.priceCtrl.text == '0' ||
+              _items.first.priceCtrl.text.isEmpty)) {
+        _items.first.dispose();
+        _items[0] = newItem;
+      } else {
+        _items.add(newItem);
+      }
+    });
   }
 
   @override
@@ -151,305 +210,843 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
     final currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_folio),
-        actions: [
-          OutlinedButton.icon(
-            onPressed: _exportPdf,
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-            label: const Text('PDF'),
+      backgroundColor: MudiColors.canvas,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 780;
+            final hPad = isWide ? 28.0 : 16.0;
+
+            return Column(
+              children: [
+                // Barra superior limpia estilo macOS / iOS
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isWide ? 24 : 12,
+                    vertical: 12,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: MudiColors.canvas,
+                    border: Border(
+                      bottom:
+                          BorderSide(color: MudiColors.hairline, width: 0.7),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      AppleIconCircleButton(
+                        icon: CupertinoIcons.back,
+                        tooltip: 'Regresar',
+                        color: MudiColors.graphite,
+                        onPressed: () => Navigator.of(context).pop(false),
+                      ),
+                      const SizedBox(width: 12),
+                      const MudiIsotipo(size: 24),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: MudiColors.surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: MudiColors.hairline,
+                              width: 0.7,
+                            ),
+                          ),
+                          child: Text(
+                            _folio,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(
+                                  fontSize: 12.5,
+                                  color: MudiColors.tealDeep,
+                                ),
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      ApplePillButton(
+                        label: isWide ? 'Guardar PDF' : 'PDF',
+                        icon: CupertinoIcons.arrow_down_doc,
+                        primary: false,
+                        compact: !isWide,
+                        onPressed: _exportPdf,
+                      ),
+                      const SizedBox(width: 10),
+                      ApplePillButton(
+                        label: 'Guardar',
+                        icon: CupertinoIcons.check_mark,
+                        compact: !isWide,
+                        onPressed: () => _save(closeAfter: true),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Contenido del editor
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(hPad, 22, hPad, 40),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 960),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 1. Información del cliente
+                            AppleFadeSlideIn(
+                              child: AppleCard(
+                                hoverLift: false,
+                                padding: const EdgeInsets.all(22),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'INFORMACIÓN DEL CLIENTE',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall,
+                                    ),
+                                    const SizedBox(height: 16),
+                                    TextField(
+                                      controller: _clientNameCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText:
+                                            'Nombre o empresa del cliente',
+                                        prefixIcon: Icon(
+                                          CupertinoIcons.person,
+                                          size: 18,
+                                        ),
+                                      ),
+                                      onChanged: (_) => setState(() {}),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    if (isWide)
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _clientPhoneCtrl,
+                                              decoration: const InputDecoration(
+                                                labelText:
+                                                    'Teléfono / WhatsApp',
+                                                prefixIcon: Icon(
+                                                  CupertinoIcons.phone,
+                                                  size: 18,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _clientEmailCtrl,
+                                              decoration: const InputDecoration(
+                                                labelText: 'Correo electrónico',
+                                                prefixIcon: Icon(
+                                                  CupertinoIcons.mail,
+                                                  size: 18,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    else ...[
+                                      TextField(
+                                        controller: _clientPhoneCtrl,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Teléfono / WhatsApp',
+                                          prefixIcon: Icon(
+                                            CupertinoIcons.phone,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      TextField(
+                                        controller: _clientEmailCtrl,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Correo electrónico',
+                                          prefixIcon: Icon(
+                                            CupertinoIcons.mail,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 18),
+                                    Text(
+                                      'ESTADO',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: TicketStatus.values.map((s) {
+                                        return AppleStatusPill(
+                                          status: s,
+                                          selected: _status == s,
+                                          showAsSelectable: true,
+                                          onTap: () =>
+                                              setState(() => _status = s),
+                                        );
+                                      }).toList(),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    Wrap(
+                                      spacing: 10,
+                                      runSpacing: 10,
+                                      children: [
+                                        _DateChip(
+                                          label: 'Emisión',
+                                          dateText: formatSpanishShortDate(
+                                            _issueDate,
+                                          ),
+                                          onTap: () => _pickDate(isIssue: true),
+                                        ),
+                                        _DateChip(
+                                          label: 'Vigencia',
+                                          dateText: formatSpanishShortDate(
+                                            _validUntil,
+                                          ),
+                                          onTap: () =>
+                                              _pickDate(isIssue: false),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+
+                            // 2. Partidas y conceptos
+                            AppleFadeSlideIn(
+                              delayMs: 60,
+                              child: AppleCard(
+                                hoverLift: false,
+                                padding: const EdgeInsets.all(22),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'PARTIDAS Y CONCEPTOS',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall,
+                                        ),
+                                        ApplePressable(
+                                          onTap: () {
+                                            setState(() {
+                                              _items.add(
+                                                _EditableItem.empty(
+                                                  widget.repo.newId(),
+                                                ),
+                                              );
+                                            });
+                                          },
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                CupertinoIcons.plus_circle_fill,
+                                                size: 18,
+                                                color: MudiColors.teal,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                'Agregar partida',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .labelLarge
+                                                    ?.copyWith(
+                                                      color: MudiColors.teal,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: mudiCatalogPresets.map((preset) {
+                                        return ApplePressable(
+                                          pressedScale: 0.95,
+                                          onTap: () => _addPreset(preset),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 13,
+                                              vertical: 8,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: MudiColors.tealSoft,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(
+                                                  CupertinoIcons.plus,
+                                                  size: 13,
+                                                  color: MudiColors.tealDeep,
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  preset.label,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelMedium
+                                                      ?.copyWith(
+                                                        fontSize: 12,
+                                                        color:
+                                                            MudiColors.tealDeep,
+                                                      ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      }).toList(),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    AnimatedSize(
+                                      duration:
+                                          const Duration(milliseconds: 240),
+                                      curve: Curves.easeOutCubic,
+                                      alignment: Alignment.topCenter,
+                                      child: Column(
+                                        children:
+                                            List.generate(_items.length, (i) {
+                                          final item = _items[i];
+                                          final lineTotal =
+                                              item.toItem().lineTotal;
+
+                                          return Padding(
+                                            key: ValueKey(item.id),
+                                            padding: const EdgeInsets.only(
+                                              bottom: 12,
+                                            ),
+                                            child: Container(
+                                              padding: const EdgeInsets.all(14),
+                                              decoration: BoxDecoration(
+                                                color: MudiColors.canvas,
+                                                borderRadius:
+                                                    BorderRadius.circular(16),
+                                              ),
+                                              child: Column(
+                                                children: [
+                                                  if (isWide)
+                                                    Row(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Expanded(
+                                                          flex: 4,
+                                                          child: TextField(
+                                                            controller:
+                                                                item.descCtrl,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                              fillColor:
+                                                                  MudiColors
+                                                                      .surface,
+                                                              labelText:
+                                                                  'Concepto / Servicio',
+                                                            ),
+                                                            onChanged: (_) =>
+                                                                setState(() {}),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 10,
+                                                        ),
+                                                        Expanded(
+                                                          child: TextField(
+                                                            controller:
+                                                                item.qtyCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                              fillColor:
+                                                                  MudiColors
+                                                                      .surface,
+                                                              labelText:
+                                                                  'Cant.',
+                                                            ),
+                                                            onChanged: (_) =>
+                                                                setState(() {}),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 10,
+                                                        ),
+                                                        Expanded(
+                                                          flex: 2,
+                                                          child: TextField(
+                                                            controller:
+                                                                item.priceCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                              fillColor:
+                                                                  MudiColors
+                                                                      .surface,
+                                                              labelText:
+                                                                  'Precio unit.',
+                                                            ),
+                                                            onChanged: (_) =>
+                                                                setState(() {}),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 10,
+                                                        ),
+                                                        Expanded(
+                                                          child: TextField(
+                                                            controller: item
+                                                                .discountCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                              fillColor:
+                                                                  MudiColors
+                                                                      .surface,
+                                                              labelText:
+                                                                  'Desc. \$',
+                                                            ),
+                                                            onChanged: (_) =>
+                                                                setState(() {}),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .only(
+                                                            top: 6,
+                                                          ),
+                                                          child:
+                                                              AppleIconCircleButton(
+                                                            icon: CupertinoIcons
+                                                                .trash,
+                                                            tooltip:
+                                                                'Eliminar partida',
+                                                            color: MudiColors
+                                                                .danger,
+                                                            hoverBg: MudiColors
+                                                                .danger
+                                                                .withValues(
+                                                              alpha: 0.12,
+                                                            ),
+                                                            size: 36,
+                                                            onPressed:
+                                                                _items.length <=
+                                                                        1
+                                                                    ? null
+                                                                    : () {
+                                                                        setState(
+                                                                            () {
+                                                                          item.dispose();
+                                                                          _items
+                                                                              .removeAt(i);
+                                                                        });
+                                                                      },
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    )
+                                                  else ...[
+                                                    TextField(
+                                                      controller: item.descCtrl,
+                                                      decoration:
+                                                          const InputDecoration(
+                                                        fillColor:
+                                                            MudiColors.surface,
+                                                        labelText:
+                                                            'Concepto / Servicio',
+                                                      ),
+                                                      onChanged: (_) =>
+                                                          setState(() {}),
+                                                    ),
+                                                    const SizedBox(height: 10),
+                                                    Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: TextField(
+                                                            controller:
+                                                                item.qtyCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                              fillColor:
+                                                                  MudiColors
+                                                                      .surface,
+                                                              labelText:
+                                                                  'Cant.',
+                                                            ),
+                                                            onChanged: (_) =>
+                                                                setState(() {}),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        Expanded(
+                                                          flex: 2,
+                                                          child: TextField(
+                                                            controller:
+                                                                item.priceCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                              fillColor:
+                                                                  MudiColors
+                                                                      .surface,
+                                                              labelText:
+                                                                  'Precio unit.',
+                                                            ),
+                                                            onChanged: (_) =>
+                                                                setState(() {}),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        Expanded(
+                                                          child: TextField(
+                                                            controller: item
+                                                                .discountCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                              fillColor:
+                                                                  MudiColors
+                                                                      .surface,
+                                                              labelText:
+                                                                  'Desc. \$',
+                                                            ),
+                                                            onChanged: (_) =>
+                                                                setState(() {}),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                  const SizedBox(height: 10),
+                                                  Row(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .spaceBetween,
+                                                    children: [
+                                                      Text(
+                                                        'Partida ${i + 1}',
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .bodySmall,
+                                                      ),
+                                                      Row(
+                                                        children: [
+                                                          Text(
+                                                            'Importe: ${currency.format(lineTotal)}',
+                                                            style: Theme.of(
+                                                                    context)
+                                                                .textTheme
+                                                                .labelMedium
+                                                                ?.copyWith(
+                                                                  color: MudiColors
+                                                                      .graphite,
+                                                                ),
+                                                          ),
+                                                          if (!isWide &&
+                                                              _items.length >
+                                                                  1) ...[
+                                                            const SizedBox(
+                                                              width: 8,
+                                                            ),
+                                                            AppleIconCircleButton(
+                                                              icon: CupertinoIcons
+                                                                  .trash,
+                                                              tooltip:
+                                                                  'Eliminar partida',
+                                                              color: MudiColors
+                                                                  .danger,
+                                                              size: 30,
+                                                              onPressed: () {
+                                                                setState(() {
+                                                                  item.dispose();
+                                                                  _items
+                                                                      .removeAt(
+                                                                          i);
+                                                                });
+                                                              },
+                                                            ),
+                                                          ],
+                                                        ],
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        }),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+
+                            // 3. Notas y Resumen financiero
+                            AppleFadeSlideIn(
+                              delayMs: 120,
+                              child: isWide
+                                  ? Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          flex: 3,
+                                          child: _NotesCard(
+                                            controller: _notesCtrl,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 18),
+                                        Expanded(
+                                          flex: 2,
+                                          child: _FinancialSummaryCard(
+                                            ticket: ticket,
+                                            taxRate: _taxRate,
+                                            includeTax: _includeTax,
+                                            onToggleTax: (v) =>
+                                                setState(() => _includeTax = v),
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  : Column(
+                                      children: [
+                                        _NotesCard(controller: _notesCtrl),
+                                        const SizedBox(height: 16),
+                                        _FinancialSummaryCard(
+                                          ticket: ticket,
+                                          taxRate: _taxRate,
+                                          includeTax: _includeTax,
+                                          onToggleTax: (v) =>
+                                              setState(() => _includeTax = v),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _DateChip extends StatelessWidget {
+  const _DateChip({
+    required this.label,
+    required this.dateText,
+    required this.onTap,
+  });
+
+  final String label;
+  final String dateText;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ApplePressable(
+      onTap: onTap,
+      pressedScale: 0.96,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: MudiColors.fillSoft,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              CupertinoIcons.calendar,
+              size: 15,
+              color: MudiColors.teal,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '$label: ',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Text(
+              dateText,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: MudiColors.graphite,
+                  ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NotesCard extends StatelessWidget {
+  const _NotesCard({required this.controller});
+
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppleCard(
+      hoverLift: false,
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'NOTAS ADICIONALES',
+            style: Theme.of(context).textTheme.labelSmall,
           ),
-          const SizedBox(width: 8),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: ElevatedButton.icon(
-              onPressed: () => _save(closeAfter: true),
-              icon: const Icon(Icons.check, size: 18),
-              label: const Text('Guardar'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: controller,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              hintText:
+                  'Ej. Diagnóstico el mismo día. Plazo de entrega confirmado por escrito.',
             ),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 920),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Datos del cliente y estado
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'CLIENTE Y ESTADO',
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 2,
-                              child: TextField(
-                                controller: _clientNameCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Nombre o empresa del cliente',
-                                ),
-                                onChanged: (_) => setState(() {}),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: DropdownButtonFormField<TicketStatus>(
-                                initialValue: _status,
-                                decoration: const InputDecoration(
-                                  labelText: 'Estado',
-                                ),
-                                items: TicketStatus.values
-                                    .map(
-                                      (s) => DropdownMenuItem(
-                                        value: s,
-                                        child: Text(s.label),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: (v) {
-                                  if (v != null) setState(() => _status = v);
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _clientPhoneCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Teléfono / WhatsApp',
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _clientEmailCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Correo electrónico',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
+    );
+  }
+}
 
-                // Partidas
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'PARTIDAS / CONCEPTOS',
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                            TextButton.icon(
-                              onPressed: () {
-                                setState(() {
-                                  _items.add(
-                                    _EditableItem.empty(widget.repo.newId()),
-                                  );
-                                });
-                              },
-                              icon: const Icon(Icons.add, size: 18),
-                              label: const Text('Agregar partida'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: mudiCatalogPresets.map((preset) {
-                            return ActionChip(
-                              label: Text(preset.label),
-                              onPressed: () {
-                                setState(() {
-                                  final newItem = _EditableItem.empty(
-                                    widget.repo.newId(),
-                                  );
-                                  newItem.descCtrl.text = preset.description;
-                                  newItem.priceCtrl.text =
-                                      preset.unitPrice.toStringAsFixed(0);
-                                  if (_items.length == 1 &&
-                                      _items.first.descCtrl.text.trim().isEmpty &&
-                                      (_items.first.priceCtrl.text == '0' ||
-                                          _items.first.priceCtrl.text.isEmpty)) {
-                                    _items.first.dispose();
-                                    _items[0] = newItem;
-                                  } else {
-                                    _items.add(newItem);
-                                  }
-                                });
-                              },
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 12),
-                        ...List.generate(_items.length, (i) {
-                          final item = _items[i];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  flex: 4,
-                                  child: TextField(
-                                    controller: item.descCtrl,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Concepto / Servicio',
-                                    ),
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TextField(
-                                    controller: item.qtyCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Cant.',
-                                    ),
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  flex: 2,
-                                  child: TextField(
-                                    controller: item.priceCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Precio unit.',
-                                    ),
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TextField(
-                                    controller: item.discountCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Desc. \$',
-                                    ),
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Eliminar partida',
-                                  onPressed: _items.length <= 1
-                                      ? null
-                                      : () {
-                                          setState(() {
-                                            item.dispose();
-                                            _items.removeAt(i);
-                                          });
-                                        },
-                                  icon: const Icon(Icons.delete_outline),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
+class _FinancialSummaryCard extends StatelessWidget {
+  const _FinancialSummaryCard({
+    required this.ticket,
+    required this.taxRate,
+    required this.includeTax,
+    required this.onToggleTax,
+  });
 
-                // Totales y notas
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: TextField(
-                            controller: _notesCtrl,
-                            maxLines: 4,
-                            decoration: const InputDecoration(
-                              labelText: 'Notas adicionales para el cliente',
-                            ),
-                          ),
-                        ),
-                      ),
+  final Ticket ticket;
+  final double taxRate;
+  final bool includeTax;
+  final ValueChanged<bool> onToggleTax;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppleCard(
+      hoverLift: false,
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Incluir IVA (${taxRate.toStringAsFixed(0)}%)',
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w500,
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      flex: 2,
-                      child: Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            children: [
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                  'Incluir IVA (${_taxRate.toStringAsFixed(0)}%)',
-                                ),
-                                value: _includeTax,
-                                onChanged: (v) =>
-                                    setState(() => _includeTax = v),
-                              ),
-                              const Divider(),
-                              const SizedBox(height: 8),
-                              _SummaryRow(
-                                label: 'Subtotal',
-                                value: currency.format(ticket.subtotal),
-                              ),
-                              if (_includeTax) ...[
-                                const SizedBox(height: 6),
-                                _SummaryRow(
-                                  label: 'IVA',
-                                  value: currency.format(ticket.taxTotal),
-                                ),
-                              ],
-                              const SizedBox(height: 10),
-                              const Divider(),
-                              const SizedBox(height: 10),
-                              _SummaryRow(
-                                label: 'TOTAL MXN',
-                                value: currency.format(ticket.total),
-                                highlight: true,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+              CupertinoSwitch(
+                value: includeTax,
+                activeTrackColor: MudiColors.teal,
+                onChanged: onToggleTax,
+              ),
+            ],
           ),
-        ),
+          const SizedBox(height: 14),
+          const Divider(),
+          const SizedBox(height: 14),
+          _SummaryRow(
+            label: 'Subtotal',
+            value: ticket.subtotal,
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: includeTax
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: _SummaryRow(
+                      label: 'IVA (${taxRate.toStringAsFixed(0)}%)',
+                      value: ticket.taxTotal,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 14),
+          const Divider(),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Total MXN',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              AppleAnimatedCurrency(
+                value: ticket.total,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      color: MudiColors.tealDeep,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -459,26 +1056,23 @@ class _SummaryRow extends StatelessWidget {
   const _SummaryRow({
     required this.label,
     required this.value,
-    this.highlight = false,
   });
 
   final String label;
-  final String value;
-  final bool highlight;
+  final double value;
 
   @override
   Widget build(BuildContext context) {
-    final style = highlight
-        ? Theme.of(context).textTheme.titleLarge?.copyWith(
-              color: MudiColors.tealDeep,
-            )
-        : Theme.of(context).textTheme.bodyLarge;
-
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: style),
-        Text(value, style: style),
+        Text(label, style: Theme.of(context).textTheme.bodyMedium),
+        AppleAnimatedCurrency(
+          value: value,
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+        ),
       ],
     );
   }

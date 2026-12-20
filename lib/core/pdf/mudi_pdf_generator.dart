@@ -1,8 +1,8 @@
-import 'dart:typed_data';
-
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 import '../../features/brand_settings/domain/brand_settings.dart';
 import '../../features/tickets/domain/ticket.dart';
@@ -13,13 +13,49 @@ class MudiPdfGenerator {
 
   static const _teal = PdfColor.fromInt(0xFF0D8C92);
   static const _graphite = PdfColor.fromInt(0xFF1C1B19);
-  static const _arena200 = PdfColor.fromInt(0xFFE2DACE);
-  static const _piedra500 = PdfColor.fromInt(0xFF8C857A);
+  static const _divider = PdfColor.fromInt(0xFFE7E2DA);
+  static const _muted = PdfColor.fromInt(0xFF6E6E73);
 
-  static Future<Uint8List> build(Ticket ticket, BrandSettings brand) async {
+  static Future<pw.ThemeData?> _tryLoadMontserratTheme() async {
+    try {
+      final results = await Future.wait([
+        PdfGoogleFonts.montserratRegular(),
+        PdfGoogleFonts.montserratMedium(),
+        PdfGoogleFonts.montserratSemiBold(),
+        PdfGoogleFonts.montserratBold(),
+      ]).timeout(const Duration(seconds: 3));
+      return pw.ThemeData.withFont(
+        base: results[0],
+        bold: results[3],
+        fontFallback: [results[1], results[2]],
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Uint8List?> _tryLoadLogoBytes() async {
+    try {
+      final data = await rootBundle.load(MudiLogoAssets.horizontalColor);
+      return data.buffer.asUint8List();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Uint8List> build(
+    Ticket ticket,
+    BrandSettings brand, {
+    Uint8List? logoBytes,
+    bool loadRemoteFonts = true,
+  }) async {
+    final resolvedLogo = logoBytes ?? await _tryLoadLogoBytes();
+    final fontTheme = loadRemoteFonts ? await _tryLoadMontserratTheme() : null;
+
     final doc = pw.Document(
       title: 'Cotización ${ticket.folio}',
       author: brand.businessName,
+      theme: fontTheme,
     );
 
     final currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
@@ -30,37 +66,37 @@ class MudiPdfGenerator {
         pageFormat: PdfPageFormat.letter,
         margin: const pw.EdgeInsets.symmetric(horizontal: 48, vertical: 44),
         build: (context) => [
-          // Encabezado Editorial Minimal
+          // Encabezado Editorial Minimal con logo oficial de MUDI
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             crossAxisAlignment: pw.CrossAxisAlignment.end,
             children: [
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.SvgImage(svg: MudiLogoSvg.teal, width: 28, height: 28),
-                  pw.SizedBox(width: 10),
-                  pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Text(
-                        'MUDI',
-                        style: pw.TextStyle(
-                          fontSize: 22,
-                          fontWeight: pw.FontWeight.bold,
-                          color: _graphite,
-                          letterSpacing: 3,
-                        ),
+                  if (resolvedLogo != null)
+                    pw.Image(
+                      pw.MemoryImage(resolvedLogo),
+                      height: 26,
+                      fit: pw.BoxFit.contain,
+                    )
+                  else
+                    pw.Text(
+                      'MUDI',
+                      style: pw.TextStyle(
+                        fontSize: 22,
+                        fontWeight: pw.FontWeight.bold,
+                        color: _graphite,
+                        letterSpacing: 3,
                       ),
-                      pw.SizedBox(height: 2),
-                      pw.Text(
-                        brand.tagline,
-                        style: const pw.TextStyle(
-                          fontSize: 9.5,
-                          color: _piedra500,
-                        ),
-                      ),
-                    ],
+                    ),
+                  pw.SizedBox(height: 6),
+                  pw.Text(
+                    brand.tagline,
+                    style: const pw.TextStyle(
+                      fontSize: 9,
+                      color: _muted,
+                    ),
                   ),
                 ],
               ),
@@ -70,7 +106,7 @@ class MudiPdfGenerator {
                   pw.Text(
                     'COTIZACIÓN  ·  ${ticket.folio}',
                     style: pw.TextStyle(
-                      fontSize: 10,
+                      fontSize: 9.5,
                       fontWeight: pw.FontWeight.bold,
                       color: _teal,
                       letterSpacing: 1,
@@ -79,15 +115,15 @@ class MudiPdfGenerator {
                   pw.SizedBox(height: 3),
                   pw.Text(
                     '${dateFmt.format(ticket.issueDate)}  -  Válida hasta ${dateFmt.format(ticket.validUntil)}',
-                    style: const pw.TextStyle(fontSize: 8.5, color: _piedra500),
+                    style: const pw.TextStyle(fontSize: 8.5, color: _muted),
                   ),
                 ],
               ),
             ],
           ),
-          pw.SizedBox(height: 16),
-          pw.Divider(color: _arena200, thickness: 0.7),
           pw.SizedBox(height: 18),
+          pw.Divider(color: _divider, thickness: 0.7),
+          pw.SizedBox(height: 20),
 
           // Datos del cliente y contacto MUDI
           pw.Row(
@@ -100,8 +136,8 @@ class MudiPdfGenerator {
                   pw.Text(
                     'PREPARADO PARA',
                     style: const pw.TextStyle(
-                      fontSize: 8,
-                      color: _piedra500,
+                      fontSize: 7.5,
+                      color: _muted,
                       letterSpacing: 1.2,
                     ),
                   ),
@@ -124,7 +160,7 @@ class MudiPdfGenerator {
                         if (ticket.clientPhone.isNotEmpty) ticket.clientPhone,
                         if (ticket.clientEmail.isNotEmpty) ticket.clientEmail,
                       ].join('  ·  '),
-                      style: const pw.TextStyle(fontSize: 9, color: _piedra500),
+                      style: const pw.TextStyle(fontSize: 8.5, color: _muted),
                     ),
                   ],
                 ],
@@ -135,8 +171,8 @@ class MudiPdfGenerator {
                   pw.Text(
                     'CONTACTO MUDI',
                     style: const pw.TextStyle(
-                      fontSize: 8,
-                      color: _piedra500,
+                      fontSize: 7.5,
+                      color: _muted,
                       letterSpacing: 1.2,
                     ),
                   ),
@@ -147,7 +183,7 @@ class MudiPdfGenerator {
                   ),
                   pw.Text(
                     '${brand.email}  ·  ${brand.website}',
-                    style: const pw.TextStyle(fontSize: 9, color: _piedra500),
+                    style: const pw.TextStyle(fontSize: 8.5, color: _muted),
                   ),
                 ],
               ),
@@ -163,9 +199,9 @@ class MudiPdfGenerator {
                 child: pw.Text(
                   'CONCEPTO',
                   style: pw.TextStyle(
-                    fontSize: 8,
+                    fontSize: 7.5,
                     fontWeight: pw.FontWeight.bold,
-                    color: _piedra500,
+                    color: _muted,
                     letterSpacing: 1,
                   ),
                 ),
@@ -176,9 +212,9 @@ class MudiPdfGenerator {
                   'CANT.',
                   textAlign: pw.TextAlign.right,
                   style: pw.TextStyle(
-                    fontSize: 8,
+                    fontSize: 7.5,
                     fontWeight: pw.FontWeight.bold,
-                    color: _piedra500,
+                    color: _muted,
                     letterSpacing: 1,
                   ),
                 ),
@@ -189,9 +225,9 @@ class MudiPdfGenerator {
                   'P. UNIT.',
                   textAlign: pw.TextAlign.right,
                   style: pw.TextStyle(
-                    fontSize: 8,
+                    fontSize: 7.5,
                     fontWeight: pw.FontWeight.bold,
-                    color: _piedra500,
+                    color: _muted,
                     letterSpacing: 1,
                   ),
                 ),
@@ -202,9 +238,9 @@ class MudiPdfGenerator {
                   'IMPORTE',
                   textAlign: pw.TextAlign.right,
                   style: pw.TextStyle(
-                    fontSize: 8,
+                    fontSize: 7.5,
                     fontWeight: pw.FontWeight.bold,
-                    color: _piedra500,
+                    color: _muted,
                     letterSpacing: 1,
                   ),
                 ),
@@ -212,14 +248,14 @@ class MudiPdfGenerator {
             ],
           ),
           pw.SizedBox(height: 8),
-          pw.Divider(color: _graphite, thickness: 1),
+          pw.Divider(color: _graphite, thickness: 0.9),
 
           // Partidas
           ...ticket.items.map(
             (item) => pw.Column(
               children: [
                 pw.Padding(
-                  padding: const pw.EdgeInsets.symmetric(vertical: 10),
+                  padding: const pw.EdgeInsets.symmetric(vertical: 11),
                   child: pw.Row(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
@@ -271,7 +307,7 @@ class MudiPdfGenerator {
                           textAlign: pw.TextAlign.right,
                           style: const pw.TextStyle(
                             fontSize: 9.5,
-                            color: _piedra500,
+                            color: _muted,
                           ),
                         ),
                       ),
@@ -290,7 +326,7 @@ class MudiPdfGenerator {
                     ],
                   ),
                 ),
-                pw.Divider(color: _arena200, thickness: 0.5),
+                pw.Divider(color: _divider, thickness: 0.5),
               ],
             ),
           ),
@@ -301,7 +337,7 @@ class MudiPdfGenerator {
             mainAxisAlignment: pw.MainAxisAlignment.end,
             children: [
               pw.SizedBox(
-                width: 210,
+                width: 215,
                 child: pw.Column(
                   children: [
                     _totalRow('Subtotal', currency.format(ticket.subtotal)),
@@ -313,7 +349,7 @@ class MudiPdfGenerator {
                       ),
                     ],
                     pw.SizedBox(height: 8),
-                    pw.Divider(color: _graphite, thickness: 1),
+                    pw.Divider(color: _graphite, thickness: 0.9),
                     pw.SizedBox(height: 6),
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -321,7 +357,7 @@ class MudiPdfGenerator {
                         pw.Text(
                           'Total MXN',
                           style: pw.TextStyle(
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: pw.FontWeight.bold,
                             color: _graphite,
                           ),
@@ -354,13 +390,13 @@ class MudiPdfGenerator {
           if (brand.termsAndConditions.isNotEmpty)
             pw.Text(
               brand.termsAndConditions.replaceAll('•', '-'),
-              style: const pw.TextStyle(fontSize: 8, color: _piedra500),
+              style: const pw.TextStyle(fontSize: 8, color: _muted),
             ),
           if (brand.bankDetails.isNotEmpty) ...[
             pw.SizedBox(height: 8),
             pw.Text(
               'Datos bancarios: ${brand.bankDetails}',
-              style: const pw.TextStyle(fontSize: 8, color: _piedra500),
+              style: const pw.TextStyle(fontSize: 8, color: _muted),
             ),
           ],
         ],
@@ -376,7 +412,7 @@ class MudiPdfGenerator {
       children: [
         pw.Text(
           label,
-          style: const pw.TextStyle(fontSize: 9.5, color: _piedra500),
+          style: const pw.TextStyle(fontSize: 9.5, color: _muted),
         ),
         pw.Text(
           value,
